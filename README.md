@@ -76,6 +76,14 @@ docker compose ps                 # wait for STATUS "healthy"
 
 Open http://localhost:8000. During the build the image downloads two years of hourly history from Open-Meteo and trains the model, so no data or `.pkl` is committed. The build needs internet and fails if the model does not pass its quality gate.
 
+If port 8000 is already used on your machine, publish on another port (the app inside the container still listens on 8000):
+
+```powershell
+$env:HOST_PORT = "8002"; docker compose up --build -d     # then open http://localhost:8002
+```
+
+Stop it with `docker compose down`; follow logs with `docker compose logs -f`.
+
 ### Without Docker
 
 ```powershell
@@ -86,6 +94,12 @@ python -m src.model.data          # downloads data/weather_history.csv from Open
 python -m src.model.train         # creates rain_model.pkl and model_metrics.json
 $env:WEATHER_API_KEY = "your_key"
 uvicorn src.main:app --reload
+```
+
+The app does not read `.env` itself (Docker Compose does). To reuse your `.env` in PowerShell:
+
+```powershell
+Get-Content .env | Where-Object { $_ -match '^\s*[A-Z_]+=' } | ForEach-Object { $n,$v = $_ -split '=',2; Set-Item "env:$($n.Trim())" $v.Trim() }
 ```
 
 ### Tests
@@ -136,6 +150,7 @@ flowchart LR
 | `WEATHER_API_KEY` | yes | none | WeatherAPI key. Read only from the environment; never logged or returned. |
 | `PREFERRED_COUNTRY` | no | `India` | Tie-breaker when a bare city name matches places in several countries |
 | `PORT` | no | `8000` | Port the container listens on |
+| `HOST_PORT` | no | `8000` | Docker Compose only: host port the container is published on |
 | `MODEL_PATH` | no | `rain_model.pkl` | Where the model is saved and loaded |
 | `METRICS_PATH` | no | `model_metrics.json` | Model provenance and scores, served at `/model` |
 | `RATE_LIMIT_PER_MINUTE` | no | `60` | Requests per minute per client IP on the weather endpoints |
@@ -200,9 +215,18 @@ All requests for one search then use that place's id, so the weather, forecast a
 
 **Model:** a scikit-learn random forest (`src/model/train.py`), class-balanced, with a fixed seed.
 
-**Honest evaluation:** the newest 20% of dates are held out, so the model is scored on weather it has never seen and on a later period than it trained on. The scores are written to `model_metrics.json` and served at `/model`; they also include the "always say no rain" baseline so the lift is visible. If the held-out ROC AUC is below `MIN_ROC_AUC`, training raises an error, the Docker build fails and nothing deploys.
+**Honest evaluation:** the newest 20% of dates are held out, so the model is scored on weather it has never seen and on a later period than it trained on. A one-day gap is dropped between the two sets, because the last training day's label is the first test day's rain. The scores and the confusion matrix are written to `model_metrics.json` and served at `/model`; they also include the "always say no rain" baseline so the lift is visible. If the held-out ROC AUC is below `MIN_ROC_AUC`, training raises an error, the Docker build fails and nothing deploys.
 
 **Limits:** it uses one hour's conditions in one place, with no radar, no pressure trend and no forecast model behind it, so it will never match WeatherAPI's forecast. The page labels it as a separate estimate and points to WeatherAPI's chance of rain for planning.
+
+## Known limitations
+
+- **Modest model skill.** In the last audit (held-out 2026-07-04 to 2026-11-26) the random forest scored ROC AUC 0.806 and accuracy 0.727, against 0.495 for "always say no rain". A plain logistic regression on the same features scored 0.794, so most of the signal is simple. Skill varies by city: strong for Mumbai, Patna and Kolkata (AUC 0.89–0.94), weak for New York, Sydney, Singapore and Chennai (AUC 0.59–0.64). Treat it as an experimental estimate. Retraining changes these numbers; `/model` always shows the current ones.
+- **Training data is reanalysis, not station readings.** The model learns from ERA5 values but is fed WeatherAPI's live readings, which can differ slightly.
+- **No location feature.** The month is a feature but latitude is not, so the same month in the northern and southern hemisphere looks alike to the model. With only 12 training cities, latitude would mostly act as a city label, so it was left out.
+- **Training needs internet.** The Docker build downloads data from Open-Meteo, so it cannot run offline.
+- **Rate limit trusts proxy headers.** `FORWARDED_ALLOW_IPS="*"` lets the per-IP limit see real client IPs behind Render's proxy, but a client talking to the container directly could spoof `X-Forwarded-For`. Only expose the container behind a trusted proxy.
+- **Pinned transitive dependency.** `opentelemetry-api` is pinned in `requirements.txt` because version 1.46.0 breaks FastAPI 0.143.1 (every request returned HTTP 500). Re-run the tests and a Docker build before bumping it.
 
 ## Project layout
 
