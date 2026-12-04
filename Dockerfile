@@ -29,6 +29,11 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 RUN useradd --create-home --uid 10001 appuser
 
+# Pick up Debian security fixes published after the base image was built (keeps the Trivy gate green).
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
