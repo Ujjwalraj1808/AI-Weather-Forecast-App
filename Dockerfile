@@ -1,4 +1,8 @@
-# ---- Build stage: install dependencies, download training data, train the model ----
+# ---- Build stage: install dependencies only ----
+# The image does NOT download data or train. The trained model (rain_model.pkl and
+# model_metrics.json) is committed to the repository and copied in below, so the build
+# is fast and needs no external network beyond PyPI. To refresh the model, retrain
+# outside the build: python -m src.model.data && python -m src.model.train
 FROM python:3.12-slim AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
@@ -11,12 +15,6 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
 RUN pip install -r requirements.txt
-
-COPY src/ src/
-# Needs internet: pulls ~2 years of hourly history from Open-Meteo, then trains.
-# The build fails (and nothing deploys) if the data can't be fetched or the
-# model misses the quality bar in src/model/train.py.
-RUN python -m src.model.data && python -m src.model.train
 
 # ---- Runtime stage ----
 FROM python:3.12-slim
@@ -37,9 +35,13 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --from=builder /app/rain_model.pkl /app/model_metrics.json ./
 COPY src/ src/
+COPY rain_model.pkl model_metrics.json ./
 COPY static/ static/
+
+# Fail the build, not the first request, if the committed model cannot be served
+# (missing, trained for other features, pickled with another scikit-learn, or below the quality gate).
+RUN python -m src.model.check
 
 USER appuser
 
