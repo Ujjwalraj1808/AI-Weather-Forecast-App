@@ -5,9 +5,8 @@
 .venv/
 venv/
 
-# Generated at build/train time (see README: "The ML pipeline")
-rain_model.pkl
-model_metrics.json
+# Training data is downloaded on demand (python -m src.model.data) and not committed.
+# rain_model.pkl and model_metrics.json ARE committed: the Docker image copies them.
 data/
 
 # Python

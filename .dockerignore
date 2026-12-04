@@ -9,9 +9,11 @@ build/
 dist/
 tests/
 *.pkl
+!rain_model.pkl
 *.png
 *.ico
 *.spec
 README.md
 docker-compose.yml
 docs/
+data/
