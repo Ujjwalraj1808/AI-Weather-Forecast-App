@@ -84,6 +84,23 @@ def test_qualifier_with_no_match_is_not_found():
         weather_client.resolve_location("Paris, India")
 
 
+def test_gibberish_is_not_matched_to_a_fuzzy_preferred_country_hit(monkeypatch):
+    """Regression: live "Xyzzyqwerty123, India" returned "La India", Mexico."""
+    fuzzy = {
+        "id": 1,
+        "name": "La India (La India Calosa)",
+        "region": "Guerrero",
+        "country": "Mexico",
+        "lat": 16.5,
+        "lon": -98.6,
+    }
+    monkeypatch.setattr(
+        weather_client, "search_locations", lambda q: [fuzzy] if "India" in q else []
+    )
+    with pytest.raises(weather_client.CityNotFoundError):
+        weather_client.resolve_location("Xyzzyqwerty123")
+
+
 def test_unknown_city_is_not_found():
     with pytest.raises(weather_client.CityNotFoundError):
         weather_client.resolve_location("Atlantis")
