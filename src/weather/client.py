@@ -185,7 +185,10 @@ def find_candidates(name, qualifier=""):
     preferred = get_preferred_country()
     results = search_locations(name)
     if not any(r["country"].lower() == preferred.lower() for r in results):
-        results = results + search_locations(f"{name}, {preferred}")
+        # WeatherAPI fuzzy-matches "<gibberish>, India" to unrelated places (e.g. "La India",
+        # Mexico), so only keep widened results whose name really contains what was typed.
+        widened = search_locations(f"{name}, {preferred}")
+        results = results + [r for r in widened if name.lower() in r["name"].lower()]
     results = _dedupe(results)
     return sorted(results, key=lambda r: r["country"].lower() != preferred.lower())
 

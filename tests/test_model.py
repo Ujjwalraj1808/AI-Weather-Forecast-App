@@ -130,6 +130,9 @@ def test_time_split_keeps_test_period_after_training():
     train_df, test_df = time_split(df)
     assert pd.to_datetime(train_df["time"]).max() < pd.to_datetime(test_df["time"]).min()
     assert 0.15 < len(test_df) / len(df) < 0.25
+    # A whole day is purged between them: the last training label is the first test day's rain.
+    gap = pd.to_datetime(test_df["time"]).min() - pd.to_datetime(train_df["time"]).max()
+    assert gap >= pd.Timedelta(days=1)
 
 
 def test_train_saves_model_and_honest_metrics(tmp_path):
@@ -141,7 +144,9 @@ def test_train_saves_model_and_honest_metrics(tmp_path):
     assert info == json.loads((tmp_path / "m.json").read_text())
     assert info["features"] == FEATURES
     assert info["metrics"]["roc_auc"] > 0.8
-    assert info["train_samples"] + info["test_samples"] == 4000
+    assert 3980 < info["train_samples"] + info["test_samples"] < 4000  # purge gap dropped
+    cm = info["confusion_matrix"]
+    assert sum(cm.values()) == info["test_samples"]
     assert set(info["metrics"]) == {
         "accuracy", "precision", "recall", "f1", "roc_auc", "rain_day_share", "always_no_rain_accuracy",
     }

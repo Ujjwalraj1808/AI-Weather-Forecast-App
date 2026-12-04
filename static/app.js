@@ -129,7 +129,9 @@ function renderCurrent(w) {
 
   let summary = w.advice;
   if (w.chance_of_rain_today >= 50) {
-    summary += ` Rain is likely today (${w.chance_of_rain_today}% chance).`;
+    // Don't pair the generic "looks nice" line with a likely-rain warning.
+    const base = summary === "Weather looks nice today." ? "" : `${summary} `;
+    summary = `${base}Rain is likely today (${w.chance_of_rain_today}% chance).`;
   }
   $("summary").textContent = summary;
 
