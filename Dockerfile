@@ -3,7 +3,7 @@
 # model_metrics.json) is committed to the repository and copied in below, so the build
 # is fast and needs no external network beyond PyPI. To refresh the model, retrain
 # outside the build: python -m src.model.data && python -m src.model.train
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -17,7 +17,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 # ---- Runtime stage ----
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
