@@ -13,7 +13,7 @@ variable "project" {
 variable "instance_type" {
   description = "EC2 instance type. Pick one the AWS console marks \"Free tier eligible\" for your account and region."
   type        = string
-  default     = "t2.micro"
+  default     = "t3.micro"
 }
 
 variable "image" {
