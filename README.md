@@ -28,6 +28,7 @@ The trained model is committed to the repository, so building the Docker image n
 - **Sensible city search.** Autocomplete, and ambiguity handling: "Delhi" means Delhi, India rather than Delhi, Canada, while "London" asks you to choose.
 - **Frugal with the upstream API.** One WeatherAPI call per search, a 10-minute forecast cache, a 24-hour search cache and a per-IP rate limit.
 - **Production habits.** Multi-stage non-root Docker image with a health check, Prometheus metrics, SHA-pinned GitHub Actions, `pip-audit` and Trivy scans, and Dependabot.
+- **Kubernetes and Terraform.** A Helm chart (probes, resource limits, HPA, ConfigMap, Secret kept out of Git) that CI deploys to a kind cluster on every pull request, and Terraform for an AWS EC2 host, checked with `validate` and `tflint` in CI.
 - **Tested.** 102 offline tests (no network or API key needed) covering the API, error mapping, caching, rate limiting, city resolution and the ML pipeline.
 
 ## How it works
@@ -162,6 +163,8 @@ ruff check .                # lint
 ## CI/CD
 
 - **`ci.yml`** (pull requests and pushes to `main`): `ruff` -> `pytest` + `pip-audit` -> Docker build (installs dependencies, copies the committed model and runs the model check) -> Trivy scan (fails on fixable CRITICAL/HIGH). Pushes to `main` also publish the image to GHCR and trigger a Render deploy.
+  - **`k8s-e2e`**: builds the image from the commit, starts a throwaway [kind](https://kind.sigs.k8s.io/) cluster, installs the Helm chart, waits for the rollout and calls `/health` through the Kubernetes Service. The Render deploy waits for it to pass.
+  - **`terraform`**: `terraform fmt -check`, `terraform validate` and `tflint` (with the AWS ruleset) on `deploy/terraform`. It has no AWS credentials and never plans or applies.
 - **`weekly-retrain.yml`** (Mondays, or manually): downloads fresh data and retrains on the GitHub runner (quality gate included), then builds, scans and publishes a GHCR image with that model. It does not redeploy Render, which serves the model committed to the repository.
 - Every action is pinned to a commit SHA; Dependabot proposes weekly updates for pip, Actions and the base image.
 
@@ -176,6 +179,83 @@ Render builds the repository's `Dockerfile` directly. The build installs depende
 5. Deploy. Check `https://<your-service>.onrender.com/health` and `/model`; `/model` shows the `trained_at` and scores of the model being served.
 
 If a Render build fails at the `python -m src.model.check` step, the committed model does not match the code or the pinned scikit-learn version. Retrain it as described below and commit the new files.
+
+## Kubernetes (Helm) and Terraform
+
+Two more ways to run the same GHCR image, both built only with free tools.
+
+### Helm chart: `deploy/k8s/weather-app`
+
+| Object | What it does |
+|---|---|
+| Deployment | Rolling update (`maxUnavailable: 0`), readiness and liveness probes on `/health`, CPU and memory requests and limits, non-root user, read-only root filesystem, all Linux capabilities dropped |
+| Service | `ClusterIP` on port 80 -> container port 8000 |
+| HorizontalPodAutoscaler | 1 to 3 pods at 70% CPU (needs `metrics-server` in the cluster to actually scale) |
+| ConfigMap | Non-secret settings: `PREFERRED_COUNTRY`, `RATE_LIMIT_PER_MINUTE` |
+| Secret | **Not in the chart.** You create `weather-app-secrets` from your local, gitignored `.env`; the pod reads only `WEATHER_API_KEY` from it |
+
+#### Run it on your machine with kind
+
+You need Docker Desktop, [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation), [Helm](https://helm.sh/docs/intro/install/) and `kubectl` (Docker Desktop ships `kubectl`). Run these in **Git Bash** from the repository root:
+
+```bash
+docker build -t weather-app:e2e .
+KEEP_CLUSTER=1 bash deploy/k8s/e2e.sh     # creates the cluster, deploys, checks /health
+kubectl -n weather port-forward svc/weather-app 8080:80
+```
+
+Open http://localhost:8080. The script builds the Secret from `.env` if it exists (otherwise from the `.env.example` placeholders, which is enough for `/health` but not for weather lookups). Delete everything with `kind delete cluster --name weather-e2e`.
+
+Doing it step by step instead:
+
+```bash
+kind create cluster --name weather-e2e
+kind load docker-image weather-app:e2e --name weather-e2e
+kubectl create namespace weather
+kubectl -n weather create secret generic weather-app-secrets --from-env-file=.env
+helm upgrade --install weather-app deploy/k8s/weather-app -n weather \
+  --set image.repository=weather-app --set image.tag=e2e --set image.pullPolicy=Never
+kubectl -n weather rollout status deployment/weather-app
+```
+
+Leave out the three `--set` flags to pull the published `ghcr.io/ujjwalraj1808/ai-weather-forecast-app:latest` image instead.
+
+### Terraform: `deploy/terraform` (AWS EC2, free-tier sized)
+
+Creates a VPC with one public subnet, an internet gateway and route table, a security group that only opens port 80 (no SSH; shell access is through AWS Systems Manager Session Manager), an IAM role that may read one Parameter Store value, and one Amazon Linux 2023 instance (`t2.micro` by default, IMDSv2 only, encrypted disk). Its user-data installs Docker and runs the GHCR image on port 80.
+
+The WeatherAPI key never goes into Terraform code, variables or state: you store it once in SSM Parameter Store and the instance reads it at boot.
+
+CI only runs `fmt`, `validate` and `tflint`. **Nothing has been applied to a real AWS account**, so the EC2 deployment itself is untested. To apply it yourself (you need an AWS account, the [AWS CLI](https://aws.amazon.com/cli/) and Terraform):
+
+```powershell
+aws configure                       # your own access key; stored in ~/.aws, never in this repository
+aws ssm put-parameter --region ap-south-1 --name /weather-app/WEATHER_API_KEY --type SecureString --value "<your WeatherAPI key>"
+cd deploy/terraform
+Copy-Item terraform.tfvars.example terraform.tfvars   # optional: region, instance type, your IP
+terraform init
+terraform plan
+terraform apply                     # prints app_url; give the first boot a few minutes
+terraform destroy                   # when you are done, so nothing keeps running
+```
+
+Check in the AWS console that the instance type is marked *Free tier eligible* for your account before applying; free-tier rules depend on when the account was created, and a public IPv4 address can be billed outside the free tier. `terraform.tfvars` and `*.tfstate` are gitignored.
+
+### What was measured
+
+Measured on 2026-12-08 on a Windows 11 laptop with Docker Desktop (not on a server):
+
+| Measurement | Result |
+|---|---|
+| Container memory at idle (`docker stats`) | 175 MiB; the chart requests 256Mi and limits to 512Mi |
+| Image size (`docker images`, Docker Desktop) | 754 MB |
+| kind e2e script (`deploy/k8s/e2e.sh`) | Passed; 105 s and 92 s in two full runs, from cluster creation to cluster deletion (kind node image already downloaded) |
+| Rollout time in kind, `helm upgrade --install` to all pods ready | 6 s to 12 s over three runs |
+| HPA scaling under load | Not measured (kind has no `metrics-server` by default, and no load test was run) |
+| CPU and memory under real traffic | Not measured |
+| Terraform on AWS | `validate` and `tflint` pass; `apply` not run, so boot time and cost are not measured |
+
+Each pod keeps its own rate-limit counters and cache in memory, so with several pods a client can make up to `pods x RATE_LIMIT_PER_MINUTE` requests per minute and each pod calls WeatherAPI for its own cache misses.
 
 ## Refreshing the model
 
@@ -213,6 +293,8 @@ rain_model.pkl        Trained model served by the API (committed; see "Refreshin
 model_metrics.json    Its held-out scores, served at /model (committed)
 docker-compose.yml    Local run
 .github/              CI, weekly retrain, Dependabot
+deploy/k8s/           Helm chart (weather-app/) and the kind end-to-end test script (e2e.sh)
+deploy/terraform/     AWS EC2 host: VPC, security group, IAM role, instance with user-data
 ```
 
 ## Known limitations
