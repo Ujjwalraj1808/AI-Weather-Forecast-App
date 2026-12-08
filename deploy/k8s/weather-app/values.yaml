@@ -1,0 +1,75 @@
+# Image published to GHCR by the CI "build" job (public, no pull secret needed).
+# CI's kind end-to-end test overrides repository/tag with an image built from the pull request.
+image:
+  repository: ghcr.io/ujjwalraj1808/ai-weather-forecast-app
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Used only when autoscaling.enabled is false; with the HPA on, it owns the replica count.
+replicaCount: 1
+
+service:
+  type: ClusterIP
+  port: 80
+
+containerPort: 8000
+
+# Non-secret settings, rendered into a ConfigMap and passed to the app as environment variables.
+config:
+  PREFERRED_COUNTRY: India
+  # The limit is kept in each pod's memory, so with N pods a client can get up to N x this.
+  RATE_LIMIT_PER_MINUTE: "60"
+
+# The WeatherAPI key is NOT stored in this chart. Create the Secret yourself from your local .env
+# (which is gitignored), for example:
+#   kubectl create secret generic weather-app-secrets --from-env-file=.env
+# The pod reads only the WEATHER_API_KEY key from it. The reference is optional, so the pod still
+# starts (and /health still answers) without the Secret; weather lookups then return an error.
+secret:
+  name: weather-app-secrets
+  key: WEATHER_API_KEY
+
+# Probes hit the app's /health endpoint.
+probes:
+  readiness:
+    initialDelaySeconds: 3
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  liveness:
+    initialDelaySeconds: 15
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+# Memory: the container measured 175 MiB idle (docker stats, 2026-12-08), so the request sits above
+# that and the limit leaves room for spikes. Memory and CPU under real traffic: not measured.
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# CPU-based HorizontalPodAutoscaler (autoscaling/v2). Needs metrics-server in the cluster;
+# without it the HPA exists but reports <unknown> CPU and never scales.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]

@@ -91,8 +91,73 @@ jobs:
           docker push "${{ steps.image.outputs.name }}:${{ github.sha }}"
           docker push "${{ steps.image.outputs.name }}:latest"
 
+  # End-to-end deploy test: build the image from this commit, start a throwaway kind cluster,
+  # install the Helm chart, wait for the rollout and call /health through the Service.
+  k8s-e2e:
+    name: Kubernetes e2e (kind + Helm)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image (reuses the build job's layer cache)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: weather-app:e2e
+          cache-from: type=gha
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Lint the chart
+        run: helm lint --strict deploy/k8s/weather-app
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: weather-e2e
+
+      - name: Deploy with Helm and check /health
+        env:
+          # No real API key in CI: the Secret is built from the placeholder file, /health needs no key.
+          ENV_FILE: .env.example
+        run: bash deploy/k8s/e2e.sh
+
+  terraform:
+    name: Terraform (fmt, validate, tflint)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - run: terraform fmt -check -recursive -diff
+      # No backend and no AWS credentials: this only checks the code, it never plans or applies.
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.66.0
+      - run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: tflint --format compact
+
   deploy:
-    needs: [lint, test, build]
+    needs: [lint, test, build, k8s-e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
