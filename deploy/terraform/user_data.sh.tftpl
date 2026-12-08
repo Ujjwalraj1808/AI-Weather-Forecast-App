@@ -1,0 +1,23 @@
+#!/bin/bash
+# Runs once at first boot (cloud-init). Installs Docker and runs the GHCR image on port 80.
+set -euo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# Read the WeatherAPI key from Parameter Store into a root-only env file.
+# If the parameter does not exist the app still starts; /health works, weather lookups return an error.
+install -m 600 /dev/null /etc/weather-app.env
+if key=$(aws ssm get-parameter --region "${region}" --name "${api_key_param}" \
+    --with-decryption --query Parameter.Value --output text 2>/dev/null); then
+  echo "WEATHER_API_KEY=$key" > /etc/weather-app.env
+fi
+
+docker pull "${image}"
+# The instance is reached directly (no proxy in front), so do not trust client-sent X-Forwarded-For:
+# otherwise anyone could bypass the per-IP rate limit by faking that header.
+docker run -d --name weather-app --restart unless-stopped \
+  --env-file /etc/weather-app.env \
+  -e FORWARDED_ALLOW_IPS=127.0.0.1 \
+  -p 80:8000 \
+  "${image}"
