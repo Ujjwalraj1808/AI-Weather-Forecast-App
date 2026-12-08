@@ -2,7 +2,7 @@
 # AWS credentials do NOT go here: use `aws configure` (stored in ~/.aws, outside the repository).
 
 region        = "ap-south-1"
-instance_type = "t2.micro"
+instance_type = "t3.micro"
 
 # Lock the app to your own IP for a private demo (find it with: curl https://checkip.amazonaws.com)
 # allowed_http_cidrs = ["203.0.113.10/32"]

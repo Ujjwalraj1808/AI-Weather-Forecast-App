@@ -222,11 +222,11 @@ Leave out the three `--set` flags to pull the published `ghcr.io/ujjwalraj1808/a
 
 ### Terraform: `deploy/terraform` (AWS EC2, free-tier sized)
 
-Creates a VPC with one public subnet, an internet gateway and route table, a security group that only opens port 80 (no SSH; shell access is through AWS Systems Manager Session Manager), an IAM role that may read one Parameter Store value, and one Amazon Linux 2023 instance (`t2.micro` by default, IMDSv2 only, encrypted disk). Its user-data installs Docker and runs the GHCR image on port 80.
+Creates a VPC with one public subnet, an internet gateway and route table, a security group that only opens port 80 (no SSH; shell access is through AWS Systems Manager Session Manager), an IAM role that may read one Parameter Store value, and one Amazon Linux 2023 instance (`t3.micro` by default, IMDSv2 only, encrypted disk). Its user-data installs Docker and runs the GHCR image on port 80.
 
 The WeatherAPI key never goes into Terraform code, variables or state: you store it once in SSM Parameter Store and the instance reads it at boot.
 
-CI only runs `fmt`, `validate` and `tflint`. **Nothing has been applied to a real AWS account**, so the EC2 deployment itself is untested. To apply it yourself (you need an AWS account, the [AWS CLI](https://aws.amazon.com/cli/) and Terraform):
+CI runs `fmt`, `validate` and `tflint`. The configuration was also applied once to a real AWS account and destroyed again (results under [What was measured](#what-was-measured)). To apply it yourself (you need an AWS account, the [AWS CLI](https://aws.amazon.com/cli/) and Terraform):
 
 ```powershell
 aws configure                       # your own access key; stored in ~/.aws, never in this repository
@@ -239,7 +239,7 @@ terraform apply                     # prints app_url; give the first boot a few 
 terraform destroy                   # when you are done, so nothing keeps running
 ```
 
-Check in the AWS console that the instance type is marked *Free tier eligible* for your account before applying; free-tier rules depend on when the account was created, and a public IPv4 address can be billed outside the free tier. `terraform.tfvars` and `*.tfstate` are gitignored.
+Check that the instance type is *Free tier eligible* for your account before applying (`aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true`); free-tier rules depend on when the account was created (on an account created in 2026, `t3.micro` was eligible in `ap-south-1` and `t2.micro` was not), and a public IPv4 address can be billed outside the free tier. `terraform.tfvars` and `*.tfstate` are gitignored.
 
 ### What was measured
 
@@ -253,7 +253,8 @@ Measured on 2026-12-08 on a Windows 11 laptop with Docker Desktop (not on a serv
 | Rollout time in kind, `helm upgrade --install` to all pods ready | 6 s to 12 s over three runs |
 | HPA scaling under load | Not measured (kind has no `metrics-server` by default, and no load test was run) |
 | CPU and memory under real traffic | Not measured |
-| Terraform on AWS | `validate` and `tflint` pass; `apply` not run, so boot time and cost are not measured |
+| Terraform on AWS (applied once on 2026-12-09, `ap-south-1`, `t3.micro`) | `apply` created 13 resources in 36 s; `/health` answered 138 s after `apply` started; a city lookup returned live weather with the key read from Parameter Store; port 22 did not answer; `destroy` removed all 13 in 52 s and no instance, VPC, volume or address was left |
+| Cost of that AWS run | Not measured (the instance ran about 4 minutes on Free plan credits) |
 
 Each pod keeps its own rate-limit counters and cache in memory, so with several pods a client can make up to `pods x RATE_LIMIT_PER_MINUTE` requests per minute and each pod calls WeatherAPI for its own cache misses.
 
