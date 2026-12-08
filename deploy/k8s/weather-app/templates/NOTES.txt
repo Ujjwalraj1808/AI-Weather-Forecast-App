@@ -1,0 +1,8 @@
+{{ include "weather-app.fullname" . }} is installed in namespace {{ .Release.Namespace }}.
+
+Open it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "weather-app.fullname" . }} 8080:{{ .Values.service.port }}
+  curl http://localhost:8080/health
+
+Weather lookups need the API key Secret "{{ .Values.secret.name }}" (key {{ .Values.secret.key }}):
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.secret.name }} --from-env-file=.env
