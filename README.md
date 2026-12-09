@@ -29,7 +29,7 @@ The trained model is committed to the repository, so building the Docker image n
 - **Frugal with the upstream API.** One WeatherAPI call per search, a 10-minute forecast cache, a 24-hour search cache and a per-IP rate limit.
 - **Production habits.** Multi-stage non-root Docker image with a health check, Prometheus metrics, SHA-pinned GitHub Actions, `pip-audit` and Trivy scans, and Dependabot.
 - **Kubernetes and Terraform.** A Helm chart (probes, resource limits, HPA, ConfigMap, Secret kept out of Git) that CI deploys to a kind cluster on every pull request, and Terraform for an AWS EC2 host, checked with `validate` and `tflint` in CI.
-- **Tested.** 102 offline tests (no network or API key needed) covering the API, error mapping, caching, rate limiting, city resolution and the ML pipeline.
+- **Tested.** 105 offline tests (no network or API key needed) covering the API, error mapping, caching, rate limiting, city resolution and the ML pipeline.
 
 ## How it works
 
@@ -156,7 +156,7 @@ $ curl "http://localhost:8000/predict-rain?city=Patna"
 
 ```powershell
 pip install -r requirements-dev.txt
-pytest                      # 102 tests, all WeatherAPI calls mocked
+pytest                      # 105 tests, all WeatherAPI calls mocked
 ruff check .                # lint
 ```
 
