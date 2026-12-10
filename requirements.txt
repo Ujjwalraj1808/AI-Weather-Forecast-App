@@ -1,10 +1,10 @@
-fastapi==0.143.1
+fastapi==0.165.2
 joblib==1.6.0
 # Transitive dependency of FastAPI, pinned on purpose: opentelemetry-api 1.46.0 breaks
 # FastAPI 0.143.1's built-in telemetry (every request returns HTTP 500). Re-test before bumping.
-opentelemetry-api==1.45.3
-pandas==3.0.6
+opentelemetry-api==1.46.1
+pandas==3.1.2
 prometheus-client==0.26.0
 requests==2.34.2
 scikit-learn==1.9.1
-uvicorn==0.54.0
+uvicorn==0.56.0
