@@ -28,7 +28,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
 RUN useradd --create-home --uid 10001 appuser
 
 # Pick up Debian security fixes published after the base image was built (keeps the Trivy gate green).
-RUN apt-get update \
+# APT_REFRESH changes every day in CI, so the build cache cannot keep serving an old "apt-get upgrade" layer.
+ARG APT_REFRESH=local
+RUN echo "apt refresh: ${APT_REFRESH}" \
+    && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
