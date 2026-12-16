@@ -146,10 +146,14 @@ jobs:
           terraform_version: 1.17.3
           terraform_wrapper: false
 
-      - run: terraform fmt -check -recursive -diff
+      - run: terraform fmt -check -recursive -diff . ../terraform-bootstrap
       # No backend and no AWS credentials: this only checks the code, it never plans or applies.
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+      - name: Validate the state bucket and OIDC module
+        run: |
+          terraform -chdir=../terraform-bootstrap init -backend=false -input=false
+          terraform -chdir=../terraform-bootstrap validate
 
       - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
         with:

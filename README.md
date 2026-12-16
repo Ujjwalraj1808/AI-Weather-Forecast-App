@@ -280,15 +280,30 @@ CI runs `fmt`, `validate` and `tflint`. The configuration was also applied once 
 ```powershell
 aws configure                       # your own access key; stored in ~/.aws, never in this repository
 aws ssm put-parameter --region ap-south-1 --name /weather-app/WEATHER_API_KEY --type SecureString --value "<your WeatherAPI key>"
-cd deploy/terraform
-Copy-Item terraform.tfvars.example terraform.tfvars   # optional: region, instance type, your IP
+
+# Once per account: the state bucket and the GitHub OIDC role (see "Remote state and GitHub OIDC")
+cd deploy/terraform-bootstrap
 terraform init
+terraform apply
+$bucket = terraform output -raw state_bucket
+
+cd ../terraform
+Copy-Item terraform.tfvars.example terraform.tfvars   # optional: region, instance type, your IP
+terraform init "-backend-config=bucket=$bucket" "-backend-config=region=ap-south-1"
 terraform plan
 terraform apply                     # prints app_url; give the first boot a few minutes
 terraform destroy                   # when you are done, so nothing keeps running
 ```
 
 Check that the instance type is *Free tier eligible* for your account before applying (`aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true`); free-tier rules depend on when the account was created (on an account created in 2026, `t3.micro` was eligible in `ap-south-1` and `t2.micro` was not), and a public IPv4 address can be billed outside the free tier. `terraform.tfvars` and `*.tfstate` are gitignored.
+
+#### Remote state and GitHub OIDC
+
+- **State** is kept in a versioned, encrypted, non-public S3 bucket, locked with S3's own lock file (`use_lockfile`), so no DynamoDB table is needed. If you have an older local `terraform.tfstate`, add `-migrate-state` to `terraform init` once.
+- **CI credentials:** the [Terraform plan](.github/workflows/terraform-plan.yml) workflow (manual run, `main` only) exchanges GitHub's OIDC token for short-lived AWS credentials. No access key is stored in GitHub. The role trusts only this repository's `main` branch and can read what `plan` needs; it cannot create or delete infrastructure.
+- **To switch it on:** add the repository variables `AWS_ROLE_ARN` (output `plan_role_arn`) and `TF_STATE_BUCKET` (output `state_bucket`). Until then the job is skipped.
+
+Both modules pass `terraform fmt` and `validate`. The bootstrap module and the OIDC workflow have **not yet been applied or run against AWS**.
 
 ### What was measured
 
@@ -300,7 +315,7 @@ Measured on 2026-12-08 on a Windows 11 laptop with Docker Desktop (not on a serv
 | Image size (`docker images`, Docker Desktop) | 754 MB |
 | kind e2e script (`deploy/k8s/e2e.sh`) | Passed; 105 s and 92 s in two full runs, from cluster creation to cluster deletion (kind node image already downloaded) |
 | Rollout time in kind, `helm upgrade --install` to all pods ready | 6 s to 12 s over three runs |
-| HPA scaling under load | Not measured (kind has no `metrics-server` by default, and no load test was run) |
+| HPA scaling under load | Measured later with `loadtest/kind-hpa.sh`; see [Load test](#load-test) |
 | CPU and memory under real traffic | Not measured |
 | Terraform on AWS (applied once on 2026-12-09, `ap-south-1`, `t3.micro`) | `apply` created 13 resources in 36 s; `/health` answered 138 s after `apply` started; a city lookup returned live weather with the key read from Parameter Store; port 22 did not answer; `destroy` removed all 13 in 52 s and no instance, VPC, volume or address was left |
 | Cost of that AWS run | Not measured (the instance ran about 4 minutes on Free plan credits) |
@@ -345,6 +360,9 @@ docker-compose.yml    Local run
 .github/              CI, weekly retrain, Dependabot
 deploy/k8s/           Helm chart (weather-app/) and the kind end-to-end test script (e2e.sh)
 deploy/terraform/     AWS EC2 host: VPC, security group, IAM role, instance with user-data
+deploy/terraform-bootstrap/  S3 state bucket and the GitHub OIDC role
+monitoring/           Prometheus, Alertmanager and Grafana (Docker Compose)
+loadtest/             k6 script, stub weather API and the kind autoscaling test
 ```
 
 ## Known limitations
