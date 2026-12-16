@@ -1,0 +1,6 @@
+# Failure drill: the app runs without an API key, so weather requests return 503
+# without calling WeatherAPI. Add this as a third -f file.
+services:
+  web:
+    environment:
+      WEATHER_API_KEY: ""

@@ -180,6 +180,28 @@ Render builds the repository's `Dockerfile` directly. The build installs depende
 
 If a Render build fails at the `python -m src.model.check` step, the committed model does not match the code or the pinned scikit-learn version. Retrain it as described below and commit the new files.
 
+## Monitoring and alerts
+
+Prometheus scrapes `/metrics`, Grafana shows a provisioned dashboard and Alertmanager sends alerts to a small logger that stands in for Slack or email.
+
+```bash
+docker compose -f docker-compose.yml -f monitoring/docker-compose.yml up -d --build
+```
+
+Dashboard: http://localhost:3000/d/weather-app (read-only, no login). Prometheus is on port 9090 and Alertmanager on 9093, all bound to 127.0.0.1.
+
+| Alert | Fires when |
+|---|---|
+| `AppDown` | Prometheus cannot scrape the app for 1 minute |
+| `HighErrorRate` | more than 5% of requests return 5xx for 1 minute |
+| `HighLatency` | p95 latency is above 1 second for 2 minutes |
+
+Failure drill: add `-f monitoring/demo-errors.yml` to run the app without an API key, so weather requests return 503 without calling WeatherAPI, then send some requests to `/weather?city=London`. Run `up -d web` without that file to recover, and read the notifications with `logs alert-logger`.
+
+Drill result (local Docker Compose): `HighErrorRate` and `AppDown` both fired and resolved; `HighLatency` has not been triggered live. The rules are unit-tested with `promtool test rules alerts.test.yml`.
+
+![Grafana during the failure drill](docs/grafana-alert-drill.jpg)
+
 ## Kubernetes (Helm) and Terraform
 
 Two more ways to run the same GHCR image, both built only with free tools.

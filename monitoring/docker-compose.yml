@@ -1,0 +1,41 @@
+# Adds Prometheus, Alertmanager and Grafana next to the app. From the repository root:
+#   docker compose -f docker-compose.yml -f monitoring/docker-compose.yml up -d --build
+# Every monitoring port is bound to 127.0.0.1. Relative paths are resolved from the
+# repository root (the folder of the first compose file).
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+
+  # Stands in for Slack or email: prints every notification Alertmanager sends.
+  alert-logger:
+    image: python:3.12-slim
+    command: ["python", "-u", "/alert_logger.py"]
+    volumes:
+      - ./monitoring/alert_logger.py:/alert_logger.py:ro
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      # Read-only dashboards without a password; there is no login at all.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"

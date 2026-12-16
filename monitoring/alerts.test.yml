@@ -1,0 +1,51 @@
+# promtool test rules monitoring/alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # One request in five fails: the error alert fires.
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="weather-app", path="/weather", status="200"}'
+        values: "0+8x20"
+      - series: 'http_requests_total{job="weather-app", path="/weather", status="503"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: More than 5% of requests are failing with a 5xx status
+
+  # Client errors and failing probes do not count: no alert.
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="weather-app", path="/weather", status="200"}'
+        values: "0+8x20"
+      - series: 'http_requests_total{job="weather-app", path="/weather", status="429"}'
+        values: "0+8x20"
+      - series: 'http_requests_total{job="weather-app", path="/health", status="503"}'
+        values: "0+8x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'up{job="weather-app", instance="web:8000"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: weather-app
+              instance: web:8000
+            exp_annotations:
+              summary: Prometheus cannot scrape the weather app
