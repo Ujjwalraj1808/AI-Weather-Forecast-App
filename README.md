@@ -303,7 +303,16 @@ Check that the instance type is *Free tier eligible* for your account before app
 - **CI credentials:** the [Terraform plan](.github/workflows/terraform-plan.yml) workflow (manual run, `main` only) exchanges GitHub's OIDC token for short-lived AWS credentials. No access key is stored in GitHub. The role trusts only this repository's `main` branch and can read what `plan` needs; it cannot create or delete infrastructure.
 - **To switch it on:** add the repository variables `AWS_ROLE_ARN` (output `plan_role_arn`) and `TF_STATE_BUCKET` (output `state_bucket`). Until then the job is skipped.
 
-Both modules pass `terraform fmt` and `validate`. The bootstrap module and the OIDC workflow have **not yet been applied or run against AWS**.
+Tried on AWS (ap-south-1) on 2026-12-16:
+
+| Check | Result |
+|---|---|
+| Bootstrap `apply` | 8 resources created: the bucket with versioning, encryption, public access block and TLS-only policy, the OIDC provider, the role and its policy |
+| Lock | two `terraform plan` runs at once: the second stopped with `Error acquiring the state lock`, the first finished |
+| [Terraform plan](https://github.com/Ujjwalraj1808/AI-Weather-Forecast-App/actions/runs/49869531891) on `main` | assumed the role through OIDC, read the S3 backend, took and released the lock, `Plan: 13 to add` (nothing is deployed now); job took 23 s |
+| Role permissions (`aws iam simulate-principal-policy`) | allowed: `ec2:DescribeInstances`, `iam:GetRole`; denied: `ec2:RunInstances`, `ec2:TerminateInstances`, `iam:CreateRole`, `s3:DeleteBucket` |
+
+The bucket holds no state object yet, because nothing is deployed; the first `apply` writes it. The bootstrap module keeps its own small state on the machine that applied it (gitignored), and the bucket has `prevent_destroy`.
 
 ### What was measured
 
