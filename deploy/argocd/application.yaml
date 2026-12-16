@@ -1,0 +1,26 @@
+# GitOps: Argo CD keeps the cluster equal to the Helm chart on the main branch.
+#   kubectl apply -n argocd -f deploy/argocd/application.yaml
+# To release a version, set image.tag to the commit SHA in values.yaml and merge:
+# a moving tag such as "latest" does not change the manifest, so nothing is redeployed.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: weather-app
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Ujjwalraj1808/AI-Weather-Forecast-App.git
+    targetRevision: main
+    path: deploy/k8s/weather-app
+    helm:
+      releaseName: weather-app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: weather
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

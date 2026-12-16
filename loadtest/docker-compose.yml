@@ -1,0 +1,26 @@
+# Load test on Docker. From the repository root:
+#   docker compose -f docker-compose.yml -f monitoring/docker-compose.yml -f loadtest/docker-compose.yml up -d --build
+#   docker compose -f docker-compose.yml -f monitoring/docker-compose.yml -f loadtest/docker-compose.yml run --rm k6
+services:
+  web:
+    environment:
+      WEATHER_API_BASE_URL: http://fake-weather:8081
+      WEATHER_API_KEY: fake-key-for-load-test
+      # The per-client limit would otherwise turn the test into a stream of 429s.
+      RATE_LIMIT_PER_MINUTE: "1000000"
+    # Same CPU and memory limits as a pod in the Helm chart.
+    cpus: "0.5"
+    mem_limit: 512m
+
+  fake-weather:
+    image: python:3.12-slim
+    command: ["python", "-u", "/fake_weather.py"]
+    volumes:
+      - ./loadtest/fake_weather.py:/fake_weather.py:ro
+
+  k6:
+    image: grafana/k6:1.3.0
+    profiles: ["loadtest"]
+    command: ["run", "/scripts/predict.js"]
+    volumes:
+      - ./loadtest:/scripts:ro

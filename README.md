@@ -180,6 +180,55 @@ Render builds the repository's `Dockerfile` directly. The build installs depende
 
 If a Render build fails at the `python -m src.model.check` step, the committed model does not match the code or the pinned scikit-learn version. Retrain it as described below and commit the new files.
 
+## Monitoring and alerts
+
+Prometheus scrapes `/metrics`, Grafana shows a provisioned dashboard and Alertmanager sends alerts to a small logger that stands in for Slack or email.
+
+```bash
+docker compose -f docker-compose.yml -f monitoring/docker-compose.yml up -d --build
+```
+
+Dashboard: http://localhost:3000/d/weather-app (read-only, no login). Prometheus is on port 9090 and Alertmanager on 9093, all bound to 127.0.0.1.
+
+| Alert | Fires when |
+|---|---|
+| `AppDown` | Prometheus cannot scrape the app for 1 minute |
+| `HighErrorRate` | more than 5% of requests return 5xx for 1 minute |
+| `HighLatency` | p95 latency is above 1 second for 2 minutes |
+
+Failure drill: add `-f monitoring/demo-errors.yml` to run the app without an API key, so weather requests return 503 without calling WeatherAPI, then send some requests to `/weather?city=London`. Run `up -d web` without that file to recover, and read the notifications with `logs alert-logger`.
+
+Drill result (local Docker Compose): `HighErrorRate` and `AppDown` both fired and resolved; `HighLatency` has not been triggered live. The rules are unit-tested with `promtool test rules alerts.test.yml`.
+
+![Grafana during the failure drill](docs/grafana-alert-drill.jpg)
+
+## Load test
+
+k6 ramps up to 30 virtual users on `/predict-rain`. A small stub replaces WeatherAPI, so the test spends no API quota; the per-client rate limit is raised for the run.
+
+```bash
+F="-f docker-compose.yml -f monitoring/docker-compose.yml -f loadtest/docker-compose.yml"
+docker compose $F up -d --build
+docker compose $F run --rm k6
+```
+
+One run on one container limited to 0.5 CPU and 512 MiB (a laptop, Docker Desktop, 4 minutes):
+
+| Requests | Rate | Failed | Median | p95 | Max |
+|---|---|---|---|---|---|
+| 3,983 | 16.6/s | 0% | 1.00 s | 2.01 s | 2.7 s |
+
+The p95 threshold of 1 s was crossed and the `HighLatency` alert fired. ### Autoscaling on kind
+
+`bash loadtest/kind-hpa.sh` deploys the chart to a local kind cluster with metrics-server, runs the same k6 script against the Service (without connection reuse, so new pods get traffic) and prints the HPA. Pod limit: 0.5 CPU, CPU target 70%.
+
+| Setup | Requests in 4 min | Rate | Failed | Median | p95 |
+|---|---|---|---|---|---|
+| 1 pod, HPA off | 1,225 | 5.1/s | 0% | 2.91 s | 8.06 s |
+| HPA 1 to 3 pods | 2,543 | 10.6/s | 0% | 0.42 s | 6.7 s |
+
+The HPA went from 1 to 3 pods about a minute into the test and CPU stayed above the target, so 3 replicas were not enough. One run of each, on a laptop where k6 and all pods share one node: compare the two rows with each other, not with the Docker run above. The p95 target of 1 s was not met.
+
 ## Kubernetes (Helm) and Terraform
 
 Two more ways to run the same GHCR image, both built only with free tools.
@@ -231,15 +280,30 @@ CI runs `fmt`, `validate` and `tflint`. The configuration was also applied once 
 ```powershell
 aws configure                       # your own access key; stored in ~/.aws, never in this repository
 aws ssm put-parameter --region ap-south-1 --name /weather-app/WEATHER_API_KEY --type SecureString --value "<your WeatherAPI key>"
-cd deploy/terraform
-Copy-Item terraform.tfvars.example terraform.tfvars   # optional: region, instance type, your IP
+
+# Once per account: the state bucket and the GitHub OIDC role (see "Remote state and GitHub OIDC")
+cd deploy/terraform-bootstrap
 terraform init
+terraform apply
+$bucket = terraform output -raw state_bucket
+
+cd ../terraform
+Copy-Item terraform.tfvars.example terraform.tfvars   # optional: region, instance type, your IP
+terraform init "-backend-config=bucket=$bucket" "-backend-config=region=ap-south-1"
 terraform plan
 terraform apply                     # prints app_url; give the first boot a few minutes
 terraform destroy                   # when you are done, so nothing keeps running
 ```
 
 Check that the instance type is *Free tier eligible* for your account before applying (`aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true`); free-tier rules depend on when the account was created (on an account created in 2026, `t3.micro` was eligible in `ap-south-1` and `t2.micro` was not), and a public IPv4 address can be billed outside the free tier. `terraform.tfvars` and `*.tfstate` are gitignored.
+
+#### Remote state and GitHub OIDC
+
+- **State** is kept in a versioned, encrypted, non-public S3 bucket, locked with S3's own lock file (`use_lockfile`), so no DynamoDB table is needed. If you have an older local `terraform.tfstate`, add `-migrate-state` to `terraform init` once.
+- **CI credentials:** the [Terraform plan](.github/workflows/terraform-plan.yml) workflow (manual run, `main` only) exchanges GitHub's OIDC token for short-lived AWS credentials. No access key is stored in GitHub. The role trusts only this repository's `main` branch and can read what `plan` needs; it cannot create or delete infrastructure.
+- **To switch it on:** add the repository variables `AWS_ROLE_ARN` (output `plan_role_arn`) and `TF_STATE_BUCKET` (output `state_bucket`). Until then the job is skipped.
+
+Both modules pass `terraform fmt` and `validate`. The bootstrap module and the OIDC workflow have **not yet been applied or run against AWS**.
 
 ### What was measured
 
@@ -251,12 +315,28 @@ Measured on 2026-12-08 on a Windows 11 laptop with Docker Desktop (not on a serv
 | Image size (`docker images`, Docker Desktop) | 754 MB |
 | kind e2e script (`deploy/k8s/e2e.sh`) | Passed; 105 s and 92 s in two full runs, from cluster creation to cluster deletion (kind node image already downloaded) |
 | Rollout time in kind, `helm upgrade --install` to all pods ready | 6 s to 12 s over three runs |
-| HPA scaling under load | Not measured (kind has no `metrics-server` by default, and no load test was run) |
+| HPA scaling under load | Measured later with `loadtest/kind-hpa.sh`; see [Load test](#load-test) |
 | CPU and memory under real traffic | Not measured |
 | Terraform on AWS (applied once on 2026-12-09, `ap-south-1`, `t3.micro`) | `apply` created 13 resources in 36 s; `/health` answered 138 s after `apply` started; a city lookup returned live weather with the key read from Parameter Store; port 22 did not answer; `destroy` removed all 13 in 52 s and no instance, VPC, volume or address was left |
 | Cost of that AWS run | Not measured (the instance ran about 4 minutes on Free plan credits) |
 
 Each pod keeps its own rate-limit counters and cache in memory, so with several pods a client can make up to `pods x RATE_LIMIT_PER_MINUTE` requests per minute and each pod calls WeatherAPI for its own cache misses.
+
+## GitOps with Argo CD
+
+[`deploy/argocd/application.yaml`](deploy/argocd/application.yaml) tells Argo CD to keep the cluster equal to the Helm chart on `main`, with automatic sync, pruning and self-heal. To release a version, set `image.tag` to a commit SHA in `values.yaml` and merge; a moving tag such as `latest` changes nothing in the manifest.
+
+`bash deploy/argocd/drill.sh` tries this on a local kind cluster, with a git server inside the cluster standing in for GitHub. One run (git polled every 30 s):
+
+| Step | Result |
+|---|---|
+| First sync | Synced and Healthy after 20 s |
+| `replicaCount` 1 to 2 pushed to git | 2 pods ready after 56 s, no `kubectl` used |
+| `kubectl scale --replicas=4` by hand | put back to 2 after 4 s |
+| Release with an image tag that does not exist | the new pod never started; 2 old pods stayed ready and `/health` answered; Argo CD showed `Progressing` |
+| `git revert` of that release | Synced and Healthy on the good image after 41 s |
+
+With auto-sync on, the rollback is a `git revert`: git stays the record of what runs.
 
 ## Refreshing the model
 
@@ -296,6 +376,10 @@ docker-compose.yml    Local run
 .github/              CI, weekly retrain, Dependabot
 deploy/k8s/           Helm chart (weather-app/) and the kind end-to-end test script (e2e.sh)
 deploy/terraform/     AWS EC2 host: VPC, security group, IAM role, instance with user-data
+deploy/terraform-bootstrap/  S3 state bucket and the GitHub OIDC role
+deploy/argocd/        Argo CD Application and the GitOps drill
+monitoring/           Prometheus, Alertmanager and Grafana (Docker Compose)
+loadtest/             k6 script, stub weather API and the kind autoscaling test
 ```
 
 ## Known limitations

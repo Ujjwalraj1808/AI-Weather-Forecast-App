@@ -1,0 +1,9 @@
+# Local Terraform working files, state and your own variable values (state can contain secrets)
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+terraform.tfvars
+*.auto.tfvars
+tfplan
+# .terraform.lock.hcl IS committed: it pins provider versions and checksums.
