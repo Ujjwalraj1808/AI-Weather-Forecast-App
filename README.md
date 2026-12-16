@@ -218,7 +218,16 @@ One run on one container limited to 0.5 CPU and 512 MiB (a laptop, Docker Deskto
 |---|---|---|---|---|---|
 | 3,983 | 16.6/s | 0% | 1.00 s | 2.01 s | 2.7 s |
 
-The p95 threshold of 1 s was crossed and the `HighLatency` alert fired. Autoscaling with more than one pod: not measured.
+The p95 threshold of 1 s was crossed and the `HighLatency` alert fired. ### Autoscaling on kind
+
+`bash loadtest/kind-hpa.sh` deploys the chart to a local kind cluster with metrics-server, runs the same k6 script against the Service (without connection reuse, so new pods get traffic) and prints the HPA. Pod limit: 0.5 CPU, CPU target 70%.
+
+| Setup | Requests in 4 min | Rate | Failed | Median | p95 |
+|---|---|---|---|---|---|
+| 1 pod, HPA off | 1,225 | 5.1/s | 0% | 2.91 s | 8.06 s |
+| HPA 1 to 3 pods | 2,543 | 10.6/s | 0% | 0.42 s | 6.7 s |
+
+The HPA went from 1 to 3 pods about a minute into the test and CPU stayed above the target, so 3 replicas were not enough. One run of each, on a laptop where k6 and all pods share one node: compare the two rows with each other, not with the Docker run above. The p95 target of 1 s was not met.
 
 ## Kubernetes (Helm) and Terraform
 
