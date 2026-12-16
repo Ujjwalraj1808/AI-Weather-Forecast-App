@@ -322,6 +322,22 @@ Measured on 2026-12-08 on a Windows 11 laptop with Docker Desktop (not on a serv
 
 Each pod keeps its own rate-limit counters and cache in memory, so with several pods a client can make up to `pods x RATE_LIMIT_PER_MINUTE` requests per minute and each pod calls WeatherAPI for its own cache misses.
 
+## GitOps with Argo CD
+
+[`deploy/argocd/application.yaml`](deploy/argocd/application.yaml) tells Argo CD to keep the cluster equal to the Helm chart on `main`, with automatic sync, pruning and self-heal. To release a version, set `image.tag` to a commit SHA in `values.yaml` and merge; a moving tag such as `latest` changes nothing in the manifest.
+
+`bash deploy/argocd/drill.sh` tries this on a local kind cluster, with a git server inside the cluster standing in for GitHub. One run (git polled every 30 s):
+
+| Step | Result |
+|---|---|
+| First sync | Synced and Healthy after 20 s |
+| `replicaCount` 1 to 2 pushed to git | 2 pods ready after 56 s, no `kubectl` used |
+| `kubectl scale --replicas=4` by hand | put back to 2 after 4 s |
+| Release with an image tag that does not exist | the new pod never started; 2 old pods stayed ready and `/health` answered; Argo CD showed `Progressing` |
+| `git revert` of that release | Synced and Healthy on the good image after 41 s |
+
+With auto-sync on, the rollback is a `git revert`: git stays the record of what runs.
+
 ## Refreshing the model
 
 The model is retrained on your machine (or the weekly workflow), not during the Docker build:
@@ -361,6 +377,7 @@ docker-compose.yml    Local run
 deploy/k8s/           Helm chart (weather-app/) and the kind end-to-end test script (e2e.sh)
 deploy/terraform/     AWS EC2 host: VPC, security group, IAM role, instance with user-data
 deploy/terraform-bootstrap/  S3 state bucket and the GitHub OIDC role
+deploy/argocd/        Argo CD Application and the GitOps drill
 monitoring/           Prometheus, Alertmanager and Grafana (Docker Compose)
 loadtest/             k6 script, stub weather API and the kind autoscaling test
 ```
