@@ -59,7 +59,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(http_requests_total{job=\"weather-app\", path!~\"/metrics|/health\", status=~\"5..\"}[2m])) / sum(rate(http_requests_total{job=\"weather-app\", path!~\"/metrics|/health\"}[2m]))",
+          "expr": "(sum(rate(http_requests_total{job=\"weather-app\", path!~\"/metrics|/health\", status=~\"5..\"}[2m])) or vector(0)) / sum(rate(http_requests_total{job=\"weather-app\", path!~\"/metrics|/health\"}[2m]))",
           "legendFormat": "errors"
         }
       ]
@@ -115,7 +115,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (alertname) (ALERTS{alertstate=\"firing\"})",
+          "expr": "sum by (alertname) (ALERTS{alertstate=\"firing\"}) or vector(0)",
           "legendFormat": "{{alertname}}"
         }
       ]
