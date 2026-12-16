@@ -202,6 +202,24 @@ Drill result (local Docker Compose): `HighErrorRate` and `AppDown` both fired an
 
 ![Grafana during the failure drill](docs/grafana-alert-drill.jpg)
 
+## Load test
+
+k6 ramps up to 30 virtual users on `/predict-rain`. A small stub replaces WeatherAPI, so the test spends no API quota; the per-client rate limit is raised for the run.
+
+```bash
+F="-f docker-compose.yml -f monitoring/docker-compose.yml -f loadtest/docker-compose.yml"
+docker compose $F up -d --build
+docker compose $F run --rm k6
+```
+
+One run on one container limited to 0.5 CPU and 512 MiB (a laptop, Docker Desktop, 4 minutes):
+
+| Requests | Rate | Failed | Median | p95 | Max |
+|---|---|---|---|---|---|
+| 3,983 | 16.6/s | 0% | 1.00 s | 2.01 s | 2.7 s |
+
+The p95 threshold of 1 s was crossed and the `HighLatency` alert fired. Autoscaling with more than one pod: not measured.
+
 ## Kubernetes (Helm) and Terraform
 
 Two more ways to run the same GHCR image, both built only with free tools.

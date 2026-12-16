@@ -8,7 +8,8 @@ import requests
 from src.cache import TTLCache
 from src.weather.scenes import scene_for
 
-BASE_URL = "https://api.weatherapi.com/v1"
+# Overridable so load tests can point the app at a local stub instead of spending API quota.
+BASE_URL = os.environ.get("WEATHER_API_BASE_URL", "https://api.weatherapi.com/v1")
 TIMEOUT_SECONDS = 10
 
 # Forecasts change slowly and place lists almost never, so cache both to save WeatherAPI calls.
