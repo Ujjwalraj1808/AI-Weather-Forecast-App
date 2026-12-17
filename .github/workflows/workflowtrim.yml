@@ -14,6 +14,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ujjwalraj1808/workflowtrim@7b26006521cc5b34c5eb34c3cc032ee560936399
+      - uses: Ujjwalraj1808/workflowtrim@6a6f4d58cfb5a601101f7fa21ad396ec7b6b7652
         with:
           fail-on: ""   # report only; set to "finding" to fail the check on findings
